@@ -14,7 +14,6 @@ on:
 
 permissions:
   contents: read
-  actions: write
 
 concurrency:
   group: lumora-apk-${{ github.ref }}
@@ -64,14 +63,14 @@ jobs:
           set -euo pipefail
           if [[ "$EVENT_NAME" == "push" ]]; then
             if [[ -n "${BEFORE_SHA:-}" && "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]]; then
-              mapfile -t ZIP_FILES < <(git diff --name-only "$BEFORE_SHA" "$GITHUB_SHA" -- '*.zip')
+              mapfile -t ZIP_FILES < <(git diff --name-only --diff-filter=ACMRT "$BEFORE_SHA" "$GITHUB_SHA" -- '*.zip')
             else
-              mapfile -t ZIP_FILES < <(git ls-tree -r --name-only HEAD | grep -Ei '\.zip$' || true)
+              mapfile -t ZIP_FILES < <(git ls-tree -r --name-only HEAD | grep -Ei '\\.zip$' || true)
             fi
           elif [[ -n "$ZIP_PATH_INPUT" ]]; then
             ZIP_FILES=("$ZIP_PATH_INPUT")
           else
-            mapfile -t ZIP_FILES < <(find . -maxdepth 1 -type f -iname '*.zip' -printf '%P\n' | sort)
+            mapfile -t ZIP_FILES < <(find . -maxdepth 1 -type f -iname '*.zip' -printf '%P\\n' | sort)
           fi
           if [[ "${#ZIP_FILES[@]}" -ne 1 || ! -f "${ZIP_FILES[0]}" ]]; then
             echo "::error::Exactly one source ZIP must be added or selected per run."
@@ -80,6 +79,7 @@ jobs:
           echo "zip_path=${ZIP_FILES[0]}" >> "$GITHUB_OUTPUT"
 
       - name: Extract source ZIP safely
+        id: project
         shell: bash
         env:
           ZIP_PATH: ${{ steps.source.outputs.zip_path }}
@@ -87,7 +87,7 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/lumora-source"
           python3 - "$ZIP_PATH" "$RUNNER_TEMP/lumora-source" <<'PY'
-          import pathlib, sys, zipfile
+          import os, pathlib, stat, sys, zipfile
           archive = pathlib.Path(sys.argv[1])
           destination = pathlib.Path(sys.argv[2]).resolve()
           with zipfile.ZipFile(archive) as zf:
