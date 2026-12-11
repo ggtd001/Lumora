@@ -1,0 +1,96 @@
+name: Build Android APK from uploaded ZIP
+
+on:
+  push:
+    paths:
+      - '**.zip'
+  workflow_dispatch:
+    inputs:
+      zip_path:
+        description: 'Repository path to the source ZIP (leave blank if only one ZIP is in the repository root)'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  build:
+    name: Build APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: |
+          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Set up Gradle 8.13
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+
+      - name: Find uploaded source ZIP
+        id: source
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          ZIP_PATH_INPUT: ${{ inputs.zip_path }}
+        run: |
+          set -euo pipefail
+
+          if [[ "$EVENT_NAME" == "push" ]]; then
+            if [[ -n "${BEFORE_SHA:-}" && "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]]; then
+              mapfile -t ZIP_FILES < <(git diff --name-only "$BEFORE_SHA" "$GITHUB_SHA" -- '*.zip')
+            else
+              mapfile -t ZIP_FILES < <(git ls-tree -r --name-only HEAD | grep -Ei '\.zip$' || true)
+            fi
+          elif [[ -n "${ZIP_PATH_INPUT:-}" ]]; then
+            ZIP_FILES=("$ZIP_PATH_INPUT")
+          else
+            mapfile -t ZIP_FILES < <(find . -maxdepth 1 -type f -iname '*.zip' -printf '%P\n' | sort)
+          fi
+
+          if [[ "${#ZIP_FILES[@]}" -ne 1 ]]; then
+            echo "::error::Exactly one source ZIP must be added or selected per build."
+            echo "ZIP files found:"
+            printf ' - %s\n' "${ZIP_FILES[@]:-none}"
+            exit 1
+          fi
+
+          ZIP_PATH="${ZIP_FILES[0]}"
+          if [[ ! -f "$ZIP_PATH" ]]; then
+            echo "::error::ZIP file not found: $ZIP_PATH"
+            exit 1
+          fi
+
+          echo "zip_path=$ZIP_PATH" >> "$GITHUB_OUTPUT"
+          echo "Using source archive: $ZIP_PATH"
+
+      - name: Extract source ZIP safely
+        shell: bash
+        env:
+          ZIP_PATH: ${{ steps.source.outputs.zip_path }}
+        run: |
+          set -euo pipefail
+          python3 - "$ZIP_PATH" "$RUNNER_TEMP/pixelkit-source" <<'PY'
+          import pathlib
+          import sys
+          import zipfile
