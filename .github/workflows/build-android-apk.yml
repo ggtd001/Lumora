@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       zip_path:
-        description: 'Repository path to the source ZIP (leave blank if only one ZIP is in the repository root)'
+        description: 'Repository path to the source ZIP (leave blank to select the only ZIP in the repository root)'
         required: false
         type: string
         default: ''
@@ -28,7 +28,7 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
@@ -41,11 +41,11 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
-          # Do not install the obsolete "tools" SDK package.
           packages: platform-tools
 
       - name: Install Android SDK packages
         run: |
+          set -euo pipefail
           sdkmanager "platforms;android-36" "build-tools;36.0.0"
 
       - name: Set up Gradle 8.13
@@ -77,7 +77,7 @@ jobs:
 
           if [[ "${#ZIP_FILES[@]}" -ne 1 ]]; then
             echo "::error::Exactly one source ZIP must be added or selected per build."
-            echo "ZIP files found:"
+            printf 'ZIP files found:\n'
             printf ' - %s\n' "${ZIP_FILES[@]:-none}"
             exit 1
           fi
@@ -93,4 +93,4 @@ jobs:
 
       - name: Extract source ZIP safely
         shell: bash
-        env:
+        run: |
