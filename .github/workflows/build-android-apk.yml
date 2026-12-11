@@ -1,4 +1,4 @@
-name: Build Android APK from uploaded ZIP
+name: Build Lumora APK
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       zip_path:
-        description: 'Repository path to the source ZIP (leave blank to select the only ZIP in the repository root)'
+        description: 'Source ZIP path; leave blank when only one ZIP is in repository root'
         required: false
         type: string
         default: ''
@@ -17,23 +17,23 @@ permissions:
   actions: write
 
 concurrency:
-  group: android-apk-build-${{ github.ref }}
+  group: lumora-apk-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   build:
-    name: Build APK
+    name: Build signed Lumora APK
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 40
 
     steps:
-      - name: Check out repository
+      - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
       - name: Set up Java 17
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
@@ -62,35 +62,35 @@ jobs:
           ZIP_PATH_INPUT: ${{ inputs.zip_path }}
         run: |
           set -euo pipefail
-
           if [[ "$EVENT_NAME" == "push" ]]; then
             if [[ -n "${BEFORE_SHA:-}" && "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]]; then
               mapfile -t ZIP_FILES < <(git diff --name-only "$BEFORE_SHA" "$GITHUB_SHA" -- '*.zip')
             else
               mapfile -t ZIP_FILES < <(git ls-tree -r --name-only HEAD | grep -Ei '\.zip$' || true)
             fi
-          elif [[ -n "${ZIP_PATH_INPUT:-}" ]]; then
+          elif [[ -n "$ZIP_PATH_INPUT" ]]; then
             ZIP_FILES=("$ZIP_PATH_INPUT")
           else
             mapfile -t ZIP_FILES < <(find . -maxdepth 1 -type f -iname '*.zip' -printf '%P\n' | sort)
           fi
-
-          if [[ "${#ZIP_FILES[@]}" -ne 1 ]]; then
-            echo "::error::Exactly one source ZIP must be added or selected per build."
-            printf 'ZIP files found:\n'
-            printf ' - %s\n' "${ZIP_FILES[@]:-none}"
+          if [[ "${#ZIP_FILES[@]}" -ne 1 || ! -f "${ZIP_FILES[0]}" ]]; then
+            echo "::error::Exactly one source ZIP must be added or selected per run."
             exit 1
           fi
-
-          ZIP_PATH="${ZIP_FILES[0]}"
-          if [[ ! -f "$ZIP_PATH" ]]; then
-            echo "::error::ZIP file not found: $ZIP_PATH"
-            exit 1
-          fi
-
-          echo "zip_path=$ZIP_PATH" >> "$GITHUB_OUTPUT"
-          echo "Using source archive: $ZIP_PATH"
+          echo "zip_path=${ZIP_FILES[0]}" >> "$GITHUB_OUTPUT"
 
       - name: Extract source ZIP safely
         shell: bash
+        env:
+          ZIP_PATH: ${{ steps.source.outputs.zip_path }}
         run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/lumora-source"
+          python3 - "$ZIP_PATH" "$RUNNER_TEMP/lumora-source" <<'PY'
+          import pathlib, sys, zipfile
+          archive = pathlib.Path(sys.argv[1])
+          destination = pathlib.Path(sys.argv[2]).resolve()
+          with zipfile.ZipFile(archive) as zf:
+              for item in zf.infolist():
+                  target = (destination / item.filename).resolve()
+                  if not target.is_relative_to(destination):
